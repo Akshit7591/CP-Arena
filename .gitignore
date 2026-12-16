@@ -1,3 +1,5 @@
 sol
 *.out
 __pycache__/
+.venv/
+.pytest_cache/
