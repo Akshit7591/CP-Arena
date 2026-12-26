@@ -1,13 +1,16 @@
 import json
-import resource
 import signal
-import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
-COMPILE_TIME_LIMIT = 30  # seconds
+from judge.sandbox import SandboxError, run_in_sandbox
+
+# Compiling is untrusted too, so it also runs in the sandbox, with bigger limits.
+COMPILE_TIME_LIMIT_S = 30
+COMPILE_MEMORY_MB = 1024
+COMPILE_PROCESSES = 16          # g++ starts cc1plus, as, ld ...
+COMPILE_ENV = ["PATH=/usr/bin:/bin"]
 
 
 def load_problem(problem_dir):
@@ -17,18 +20,24 @@ def load_problem(problem_dir):
 
 
 def compile_cpp(src, exe):
-    """Compile src into exe. Return (True, "") if it worked, else (False, error_text)."""
-    try:
-        result = subprocess.run(
-            ["g++", "-O2", "-std=c++17", str(src), "-o", str(exe)],
-            capture_output=True, text=True, errors="replace",
-            timeout=COMPILE_TIME_LIMIT,
-        )
-    except subprocess.TimeoutExpired:
-        return False, f"compilation took longer than {COMPILE_TIME_LIMIT} s"
-    if result.returncode != 0:
-        return False, result.stderr
-    return True, ""
+    """Compile src into exe INSIDE the sandbox. Return (True, "") or (False, error_text)."""
+    result = run_in_sandbox(
+        ["/usr/bin/g++", "-O2", "-std=c++17", "sol.cpp", "-o", "sol"],
+        files={"sol.cpp": src},
+        stdin_text="",
+        time_limit_s=COMPILE_TIME_LIMIT_S,
+        memory_limit_mb=COMPILE_MEMORY_MB,
+        processes=COMPILE_PROCESSES,
+        env=COMPILE_ENV,
+        collect={"sol": exe},
+    )
+    if result.status == "OK" and Path(exe).exists():
+        return True, ""
+    if result.oom_killed:
+        return False, "the compiler ran out of memory"
+    if result.status == "TO":
+        return False, f"compilation took longer than {COMPILE_TIME_LIMIT_S} s"
+    return False, result.stderr
 
 
 def find_tests(tests_dir):
@@ -44,53 +53,30 @@ def find_tests(tests_dir):
     return tests
 
 
-def make_limiter(time_limit_s, memory_limit_mb):
-    """Return a function that sets OS limits inside the child process before it starts."""
-    def apply_limits():
-        cpu = int(time_limit_s) + 1                     # whole seconds, a little generous
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-        mem = memory_limit_mb * 1024 * 1024             # MB -> bytes
-        resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
-    return apply_limits
-
-
-def cpu_time_of_children():
-    """Total CPU seconds used so far by all finished child processes."""
-    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return usage.ru_utime + usage.ru_stime
-
-
 def run_test(exe, input_file, answer_file, time_limit_s, memory_limit_mb):
-    """Run exe on one test. Return (verdict, cpu_time_ms)."""
-    input_data = input_file.read_text()
-    answer = answer_file.read_text()
+    """Run exe on one test in the sandbox. Return (verdict, time_ms, memory_kb)."""
+    result = run_in_sandbox(
+        ["./sol"],
+        files={"sol": exe},
+        stdin_text=input_file.read_text(),
+        time_limit_s=time_limit_s,
+        memory_limit_mb=memory_limit_mb,
+    )
+    ms = result.time_s * 1000
+    kb = result.memory_kb
 
-    cpu_before = cpu_time_of_children()
-    try:
-        result = subprocess.run(
-            [str(exe)], input=input_data, capture_output=True,
-            text=True, errors="replace",
-            timeout=time_limit_s * 3,                   # wall-clock safety net
-            preexec_fn=make_limiter(time_limit_s, memory_limit_mb),
-        )
-    except subprocess.TimeoutExpired:
-        return "TLE", time_limit_s * 1000
-    cpu_ms = (cpu_time_of_children() - cpu_before) * 1000
-
-    if cpu_ms > time_limit_s * 1000:
-        return "TLE", cpu_ms
-    if result.returncode != 0:
-        if result.returncode < 0:
-            name = signal.Signals(-result.returncode).name
-            if name in ("SIGXCPU", "SIGKILL"):
-                return "TLE", cpu_ms
-            if name == "SIGABRT" and "bad_alloc" in result.stderr:
-                return "MLE", cpu_ms
-            return f"RE ({name})", cpu_ms
-        return f"RE (exit code {result.returncode})", cpu_ms
-    if result.stdout.split() == answer.split():
-        return "AC", cpu_ms
-    return "WA", cpu_ms
+    # Most specific explanation first: an OOM kill ALSO looks like status SG.
+    if result.oom_killed:
+        return "MLE", ms, kb
+    if result.status == "TO":
+        return "TLE", ms, kb
+    if result.status == "SG":
+        return f"RE ({signal.Signals(result.exit_signal).name})", ms, kb
+    if result.status == "RE":
+        return f"RE (exit code {result.exit_code})", ms, kb
+    if result.stdout.split() == answer_file.read_text().split():
+        return "AC", ms, kb
+    return "WA", ms, kb
 
 
 def judge(src, problem_dir):
@@ -111,14 +97,14 @@ def judge(src, problem_dir):
             print(error, file=sys.stderr)
             return "CE"
 
-        max_ms = 0
+        max_ms, max_kb = 0, 0
         for i, (inp, ans) in enumerate(tests, start=1):
-            verdict, ms = run_test(exe, inp, ans, time_limit_s, memory_limit_mb)
-            max_ms = max(max_ms, ms)
-            print(f"test {i}: {verdict} ({ms:.0f} ms)", file=sys.stderr)
+            verdict, ms, kb = run_test(exe, inp, ans, time_limit_s, memory_limit_mb)
+            max_ms, max_kb = max(max_ms, ms), max(max_kb, kb)
+            print(f"test {i}: {verdict} ({ms:.0f} ms, {kb / 1024:.1f} MB)", file=sys.stderr)
             if verdict != "AC":
                 return f"{verdict} on test {i}"
-        return f"AC ({len(tests)} tests, max {max_ms:.0f} ms)"
+        return f"AC ({len(tests)} tests, max {max_ms:.0f} ms, {max_kb / 1024:.1f} MB)"
 
 
 def main():
@@ -126,7 +112,12 @@ def main():
         print(f"Usage: {sys.argv[0]} source.cpp problem_dir", file=sys.stderr)
         sys.exit(2)
     src, problem_dir = Path(sys.argv[1]), Path(sys.argv[2])
-    print(judge(src, problem_dir))
+    try:
+        print(judge(src, problem_dir))
+    except SandboxError as e:
+        print(f"judge error: {e}", file=sys.stderr)
+        print("JE")                      # Judge Error: our fault, not the contestant's
+        sys.exit(3)
 
 
 if __name__ == "__main__":

@@ -47,8 +47,8 @@ def test_input_without_answer_is_skipped(tmp_path):
 
 def test_wrong_usage_exits_with_code_2():
     result = subprocess.run(
-        [sys.executable, str(ROOT / "judge" / "judge.py")],   # no arguments
-        capture_output=True, text=True,
+        [sys.executable, "-m", "judge.judge"],      # no arguments
+        capture_output=True, text=True, cwd=ROOT,
     )
     assert result.returncode == 2
     assert "Usage" in result.stderr

@@ -52,12 +52,14 @@ def _read_box_file(box_dir, name):
 
 
 def run_in_sandbox(command, files, stdin_text, time_limit_s, memory_limit_mb,
-                   box_id=0, processes=1, env=(), extra_time_s=0.5, wall_limit_s=None):
+                   box_id=0, processes=1, env=(), extra_time_s=0.5, wall_limit_s=None,
+                   collect=None):
     """
     Run `command` in a FRESH isolate box and return a RunResult.
 
-    files:  {name_inside_box: path_outside}  e.g. {"sol": Path("/tmp/abc/sol")}
-    env:    extra environment variables, e.g. ["PATH=/usr/bin:/bin"]
+    files:    {name_inside_box: path_outside}  copied IN before the run
+    collect:  {name_inside_box: path_outside}  copied OUT after the run (if the file exists)
+    env:      extra environment variables, e.g. ["PATH=/usr/bin:/bin"]
     """
     if wall_limit_s is None:
         wall_limit_s = time_limit_s * 3 + 1
@@ -91,7 +93,11 @@ def run_in_sandbox(command, files, stdin_text, time_limit_s, memory_limit_mb,
             ]
             run = _isolate(box_id, *args)
             meta = parse_meta(meta_path.read_text() if meta_path.exists() else "")
-
+        for name, dest in (collect or {}).items():
+            produced = box_dir / name
+            if produced.exists():
+                shutil.copyfile(produced, dest)
+                Path(dest).chmod(0o755)    
         # isolate exits 0 (program OK) or 1 (program failed); anything else is isolate's own failure
         if run.returncode not in (0, 1) or meta.get("status") == "XX":
             raise SandboxError(f"isolate failed: {meta.get('message') or run.stderr.strip()}")
