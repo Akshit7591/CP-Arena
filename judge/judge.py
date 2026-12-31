@@ -70,6 +70,8 @@ def run_test(exe, input_file, answer_file, time_limit_s, memory_limit_mb):
         return "MLE", ms, kb
     if result.status == "TO":
         return "TLE", ms, kb
+    if result.status == "SG" and result.exit_signal == signal.SIGXFSZ:
+        return "OLE", ms, kb             # Output Limit Exceeded: wrote past --fsize
     if result.status == "SG":
         return f"RE ({signal.Signals(result.exit_signal).name})", ms, kb
     if result.status == "RE":
