@@ -1,5 +1,6 @@
 {
   "name": "Sum of N numbers",
   "time_limit_ms": 2000,
-  "memory_limit_mb": 256
+  "memory_limit_mb": 256,
+  "checker": "chk.cpp"
 }
