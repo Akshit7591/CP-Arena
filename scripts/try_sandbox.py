@@ -9,7 +9,7 @@ from judge.sandbox import run_in_sandbox
 
 SUM = Path(__file__).resolve().parent.parent / "problems" / "sum"
 
-for name in ["sol_ac", "sol_wa", "sol_tle", "sol_re", "sol_mle"]:
+for name in ["ref", "sol_wa", "sol_tle", "sol_re", "sol_mle"]:
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "sol"
         subprocess.run(["g++", "-O2", "-std=c++17", str(SUM / f"{name}.cpp"), "-o", str(exe)], check=True)

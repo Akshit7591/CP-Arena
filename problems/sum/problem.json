@@ -2,5 +2,14 @@
   "name": "Sum of N numbers",
   "time_limit_ms": 2000,
   "memory_limit_mb": 256,
-  "checker": "chk.cpp"
+  "checker": "chk.cpp",
+  "tests": [
+    "manual sample1.in",
+    "gen 1 10 random 1",
+    "gen 10 10 random 2",
+    "gen 10 1000000000 random 3",
+    "gen 1000 1000000000 random 4",
+    "gen 200000 1000000000 maxn 5",
+    "gen 200000 1000000000 max 6"
+  ]
 }

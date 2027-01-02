@@ -53,26 +53,31 @@ def compile_cpp(src, exe, extra_files=None):
         return False, f"compilation took longer than {COMPILE_TIME_LIMIT_S} s"
     return False, result.stderr
 
-
-def get_checker(problem_dir, problem):
-    """Return the compiled checker's path, or None to compare tokens.
-    Compiled checkers are cached in build/cache, named by a hash of their source."""
-    name = problem.get("checker", "tokens")
-    if name == "tokens":
-        return None
-    src = problem_dir / name
-    testlib = problem_dir.parent / "testlib.h"
-    digest = hashlib.sha256(src.read_bytes() + testlib.read_bytes()).hexdigest()[:16]
-    exe = CACHE_DIR / f"checker_{digest}"
+def compile_cached(src, testlib=None):
+    """Compile one of OUR programs (checker, generator, validator, reference) and reuse it.
+    Compiled programs are cached in build/cache, named by a hash of their source
+    (plus testlib.h, if they need it). Raises JudgeError if it doesn't compile."""
+    extra_files = {"testlib.h": testlib} if testlib else {}
+    data = src.read_bytes() + (testlib.read_bytes() if testlib else b"")
+    digest = hashlib.sha256(data).hexdigest()[:16]
+    exe = CACHE_DIR / f"{src.stem}_{digest}"
     if exe.exists():
         return exe
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp_exe = exe.with_suffix(".tmp")
-    ok, error = compile_cpp(src, tmp_exe, extra_files={"testlib.h": testlib})
+    tmp_exe = CACHE_DIR / f"{exe.name}.tmp"
+    ok, error = compile_cpp(src, tmp_exe, extra_files=extra_files)
     if not ok:
-        raise JudgeError(f"checker {name} does not compile:\n{error}")
+        raise JudgeError(f"{src.name} does not compile:\n{error}")
     tmp_exe.replace(exe)        # appears in the cache only when complete
     return exe
+
+
+def get_checker(problem_dir, problem):
+    """Return the compiled checker's path, or None to compare tokens."""
+    name = problem.get("checker", "tokens")
+    if name == "tokens":
+        return None
+    return compile_cached(problem_dir / name, testlib=problem_dir.parent / "testlib.h")
 
 
 def check_output(checker, input_file, output_text, answer_file):

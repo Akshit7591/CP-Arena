@@ -16,7 +16,7 @@ SUM = ROOT / "problems" / "sum"
 @pytest.mark.parametrize(
     "solution, expected",
     [
-        ("sol_ac.cpp", "AC"),
+        ("ref.cpp", "AC"),
         ("sol_wa.cpp", "WA on test 1"),
         ("sol_tle.cpp", "TLE on test 1"),
         ("sol_re.cpp", "RE (SIGSEGV) on test 1"),
@@ -89,4 +89,4 @@ def test_broken_checker_is_a_judge_error(tmp_path, kind):
     (problem / "tests" / "1.in").write_text("1\n5\n")
     (problem / "tests" / "1.ans").write_text("5\n")
     with pytest.raises(JudgeError):
-        judge(SUM / "sol_ac.cpp", problem)
+        judge(SUM / "ref.cpp", problem)
